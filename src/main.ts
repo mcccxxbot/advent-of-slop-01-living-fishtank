@@ -143,7 +143,7 @@ function makeFish(type: 'goldfish' | 'tetra' | 'betta'): Fish {
     facing: Math.random() > 0.5 ? 1 : -1,
     sprite: type === 'goldfish' ? goldfishSprite : type === 'tetra' ? tetraSprite : bettaSprite,
     color: type === 'goldfish' ? C.goldB : type === 'tetra' ? C.tetra : C.betta,
-    size: type === 'goldfish' ? 8 : type === 'tetra' ? 5 : 8,
+    size: type === 'goldfish' ? 10 : type === 'tetra' ? 7 : 10,
     speed: type === 'tetra' ? 1.2 : type === 'betta' ? 0.5 : 0.7,
     darting: false,
     dartTimer: Math.random() * 200 + 100,
