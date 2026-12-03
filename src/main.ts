@@ -489,12 +489,66 @@ const bettaImg = new Image(); bettaImg.crossOrigin = 'anonymous'; bettaImg.src =
 const goldImg = new Image(); goldImg.crossOrigin = 'anonymous'; goldImg.src = './sprites/goldfish.png';
 const tetraImg = new Image(); tetraImg.crossOrigin = 'anonymous'; tetraImg.src = './sprites/neon-tetra.png';
 
-// Scape background (Qwen-Image generated aquascape from reference photo)
+// ── Plant depth layers (Qwen-Image generated, chroma-keyed PNGs) ───────────────────────────────────
+const plantLayers: Record<'bg' | 'mid' | 'fg', { img: HTMLImageElement | null; loaded: boolean }> = {
+  bg:  { img: null, loaded: false },
+  mid: { img: null, loaded: false },
+  fg:  { img: null, loaded: false },
+};
+const plantSrcs: Record<'bg' | 'mid' | 'fg', string> = {
+  bg:  './sprites/bg-plants.png',
+  mid: './sprites/mid-plants.png',
+  fg:  './sprites/fg-plants.png',
+};
+const plantSway: Record<'bg' | 'mid' | 'fg', { amp: number; spd: number; phase: number }> = {
+  bg:  { amp: 4,   spd: 0.0003, phase: 0    },
+  mid: { amp: 8,  spd: 0.0005, phase: 1.5  },
+  fg:  { amp: 14, spd: 0.0007, phase: 3.0  },
+};
+for (const [key, info] of Object.entries(plantLayers) as Iterable<[string, typeof plantLayers['bg']]> ) {
+  const img = new Image();
+  img.crossOrigin = 'anonymous';
+  img.onload = () => { info.loaded = true; info.img = img; };
+  img.src = plantSrcs[key as 'bg' | 'mid' | 'fg'];
+}
+
+// ── Draw a plant layer with base-anchored water sway ────────────────────────────────────────────────
+function drawPlantLayer(name: 'bg' | 'mid' | 'fg', time: number) {
+  const info = plantLayers[name];
+  if (!info.loaded || !info.img) return;
+  const sway = plantSway[name];
+  const img = info.img;
+  const imgW = img.naturalWidth;
+  const imgH = img.naturalHeight;
+  const baseY = H; // anchor at canvas bottom
+
+  // Strip-based shear: render as thin horizontal slices, each shifted
+  // horizontally proportional to its distance from the base (bottom).
+  // shear_at_y = amp * sin(time*spd + phase) * (1 - (drawY - baseY + imgH) / imgH)
+  // Simplified: offset = amp * sin(...) * (drawY_offset / imgH)
+  const stripH = 2;
+  const drawH = H; // render image across full canvas height
+  const drawStartY = baseY - drawH; // bottom of image at baseY
+  const numStrips = Math.ceil(drawH / stripH);
+
+  for (let s = 0; s < numStrips; s++) {
+    const stripCanvasY = drawStartY + s * stripH;
+    // Map canvas Y to image row
+    const stripImgY = Math.min(Math.max(0, Math.floor(s * stripH * imgH / drawH)), imgH - 1);
+    const stripSrcH = Math.ceil(stripH * imgH / drawH);
+    // Shear amount proportional to distance from base
+    const distFromBase = Math.max(0, baseY - stripCanvasY); // 0 at base, up to H
+    const offset = sway.amp * Math.sin(time * sway.spd + sway.phase) * distFromBase / imgH;
+    ctx.drawImage(img, 0, stripImgY, imgW, stripSrcH, Math.floor(offset), stripCanvasY, imgW, stripSrcH);
+  }
+}
+
+// ── Scape background (fallback: Qwen-Image aquascape) ──────────────────────────────────────────────
 const scapeImg = new Image();
 scapeImg.crossOrigin = 'anonymous';
 scapeImg.src = './sprites/scape-bg.png';
 const scapeLoaded = { ok: false };
-scapeImg.onload = () => { scapeLoaded.ok = true; };
+scapeImg.onload = () => { scapeLoaded.ok = true };
 
 interface Fish {
   x: number; y: number; vx: number; vy: number;
@@ -636,15 +690,16 @@ function updateFish(time: number) {
 
 // ── Main loop ────────────────────────────────────────────
 function animate(time: number) {
-  if (scapeLoaded.ok) {
-    // Qwen-Image generated aquascape as base (640×360 → 1280×720 at 2× pixel scale)
-    ctx.drawImage(scapeImg, 0, 0, W, H);
-  } else {
-    // Fallback: procedural scene
-    drawWaterBG(time);
-    drawSand();
-    drawRocks();
-    drawSurface(time);
+  // Water background gradient
+  drawWaterBG(time);
+
+  // Plant layers with water sway (bg → mid → fg, back to front)
+  drawPlantLayer('bg', time);
+  drawPlantLayer('mid', time);
+  drawPlantLayer('fg', time);
+
+  // Fallback procedural plants behind scape (only if scape not loaded)
+  if (!scapeLoaded.ok) {
     for (const p of plants) {
       if (p.type.startsWith('bg-')) drawPlant(p, time);
     }
@@ -657,7 +712,18 @@ function animate(time: number) {
     }
   }
 
-  // Surface waves on top (both modes)
+  // Scape background on top of plants (optional override)
+  if (scapeLoaded.ok) {
+    ctx.globalAlpha = 0.6; // blend scape over plants
+    ctx.drawImage(scapeImg, 0, 0, W, H);
+    ctx.globalAlpha = 1;
+  }
+
+  // Sandy bottom strip (always on top of plants)
+  drawSand();
+  drawRocks();
+
+  // Surface waves on top
   drawSurface(time);
 
   // Fish + food + bubbles on top
