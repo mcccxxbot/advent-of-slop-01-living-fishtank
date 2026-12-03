@@ -1,443 +1,658 @@
-// Living fishtank — classic old school pixel art aquarium
-// Internal resolution 1280×720 (4× the original 320×180), scaled to fit viewport
+// Living Fishtank — Lush Aquascape Edition
+// 1280×720 canvas, pixel-art style, Qwen-Image sprites, layered plants
 
 const W = 1280, H = 720;
-const SCALE = 1; // no extra scale — internal resolution IS the display resolution
-
-const canvas = document.createElement('canvas');
-canvas.width = W;
-canvas.height = H;
-const ctx = canvas.getContext('2d')!;
+const SAND_Y = H - 60;
+const SURFACE_BASE = 22; // water surface Y
+const canvas = document.createElement('canvas') as HTMLCanvasElement;
+canvas.width = W; canvas.height = H;
+const ctx = canvas.getContext('2d') as CanvasRenderingContext2D;
 ctx.imageSmoothingEnabled = false;
 const app = document.querySelector<HTMLElement>('#app')!;
-canvas.style.width = '100%';
-canvas.style.height = '100%';
-canvas.style.imageRendering = 'pixelated';
-canvas.style.display = 'block';
+canvas.style.cssText = 'width:100%;height:100%;image-rendering:pixelated;display:block;';
 app.appendChild(canvas);
 
-// --- Color palette ---
-const C = {
-  water1: '#3fa5d6', water2: '#246b9e', water3: '#1a3a5c', water4: '#143850', water5: '#0e2840',
-  surface: '#a0d8ef',
-  sand: '#c4a45a', sandDark: '#9e8542', sandLight: '#d8c078',
-  rock: '#5a6b7a', rockDark: '#3c4a56', rockLight: '#7d8fa0',
-  kelp1: '#2f9e44', kelp2: '#237032', kelp3: '#1b5e20',
+// ── Palette ──────────────────────────────────────────────
+const G = { // greens
+  bgPlant1: '#0a3d1a', bgPlant2: '#0d4a1e', bgPlant3: '#125a28', bgPlant4: '#1b6b34',
+  bgAccent: '#8b3a1a', bgAccent2: '#a0522d', bgAccent3: '#c06030',
+  midPlant1: '#14692b', midPlant2: '#1a7e35', midPlant3: '#209040', midPlant4: '#28a850',
+  fgPlant1: '#1e8c3a', fgPlant2: '#25a844', fgPlant3: '#30c450', fgPlant4: '#40d860',
+  fgBright: '#50e870', fgHighlight: '#70f090',
+  grass: '#2a9a40', grassLight: '#3cba50',
+  wood: '#3d2817', woodLight: '#5a4028', woodDark: '#2a1a0e',
+  rock: '#4a5568', rockD: '#354050', rockL: '#6a7a8e',
+  sand: '#d4c488', sandL: '#e8dca4', sandD: '#b8a460',
+  water: '#1a5070', waterD: '#0e3050', waterDD: '#081a30',
+  ray: 'rgba(180,230,255,0.04)',
+  surf: '#a0d8ef', surfL: '#d0f0ff', foam: 'rgba(255,255,255,0.5)',
   bubble: '#8be0f0', bubbleL: '#e0f7fa',
-  ray: 'rgba(255,255,255,0.05)',
-  goldB: '#ff8c42', goldD: '#e06a20', goldL: '#ffb060', goldE: '#1c1c1c',
-  tetra: '#4cc9f0', tetraS: '#f72585', tetraE: '#1c1c1c',
-  betta: '#b565d8', bettaL: '#d8a1f0', bettaD: '#8e3fb0', bettaE: '#1c1c1c',
   food: '#e8d44d',
 };
 
-// --- Drawing helpers ---
-function rect(x: number, y: number, w: number, h: number, color: string): void {
-  ctx.fillStyle = color;
-  ctx.fillRect(Math.floor(x), Math.floor(y), w, h);
+// ── Seeded RNG ───────────────────────────────────────────
+function seeded(x: number, y: number): () => number {
+  let h = (x * 374761393 + y * 668265263) | 0;
+  h = Math.imul(h ^ (h >>> 13), 1274126177);
+  return () => { h = Math.imul(h ^ (h >>> 16), 459187257); return (h >>> 0) / 4294967296; };
+}
+const rng = seeded(1337, 42);
+
+// ── Plant generation ─────────────────────────────────────
+// Plants are pre-generated: each plant is {x, y, type, colors[], swayBase, swayAmp}
+interface Plant { x: number; y: number; type: string; colors: string[]; swayBase: number; swayAmp: number; seed: number; }
+const plants: Plant[] = [];
+
+function addPlant(x: number, y: number, type: string, colors: string[], swayBase: number, swayAmp: number) {
+  plants.push({ x, y, type, colors, swayBase, swayAmp, seed: Math.floor(rng() * 10000) });
 }
 
-// Sprite: each row is an array of color strings (or null for transparent)
-// We pre-render sprites to offscreen canvases for performance
-type PixelSprite = { data: (string | null)[][]; w: number; h: number };
-
-function createPixelSprite(data: (string | null)[][]): PixelSprite {
-  const rows = data.length;
-  const cols = Math.max(...data.map(r => r.length));
-  return { data, w: cols, h: rows };
-}
-
-function drawPixelSprite(sprite: PixelSprite, ox: number, oy: number, scale: number, flip: boolean): void {
-  ctx.save();
-  if (flip) {
-    ctx.translate(ox + sprite.w * scale, oy);
-    ctx.scale(-1, 1);
-  } else {
-    ctx.translate(ox, oy);
-  }
-  const data = sprite.data;
-  for (let r = 0; r < data.length; r++) {
-    const row = data[r];
-    if (!row) continue;
-    for (let c = 0; c < row.length; c++) {
-      const col = row[c];
-      if (col) rect(c * scale, r * scale, scale, scale, col);
+function generatePlants() {
+  // === BACKGROUND LAYER (dense wall of plants, dark greens) ===
+  for (let x = 0; x < W; x += 3) {
+    const h = 120 + rng() * 180;
+    const y = SAND_Y - h;
+    const colors: string[] = [];
+    const roll = rng();
+    if (roll < 0.3) { // orange/red accent plant
+      for (let i = 0; i < 4; i++) colors.push(i < 2 ? G.bgAccent : G.bgAccent2);
+    } else if (roll < 0.6) {
+      for (let i = 0; i < 4; i++) colors.push(i < 2 ? G.bgPlant1 : G.bgPlant2);
+    } else if (roll < 0.8) {
+      for (let i = 0; i < 4; i++) colors.push(i < 2 ? G.bgPlant2 : G.bgPlant3);
+    } else {
+      for (let i = 0; i < 4; i++) colors.push(i < 2 ? G.bgPlant3 : G.bgPlant4);
     }
+    addPlant(x, y, 'bg-wall', colors, 0.0003, 1.5);
   }
-  ctx.restore();
-}
 
-// --- Fish sprites (hand-drawn pixel art) ---
-// Goldfish: 10w × 6h, facing right
-const goldfishSprite: PixelSprite = createPixelSprite([
-  // row 0 (back/top)
-  [null,null,null,null,null,null,'','#fff','#fff',null],
-  // row 1 (upper body + dorsal fin)
-  [null,null,null,null,null,'#e06a20','#ff8c42','#ff8c42','#ff8c42','#ff8c42'],
-  // row 2 (eye row)
-  ['#e06a20','#e06a20','#e06a20','#ff8c42','#ff8c42','#ff8c42','#fff','#1c1c1c','#ff8c42','#ff8c42'],
-  // row 3 (belly)
-  [null,'#e06a20','#ff8c42','#ff8c42','#ffb060','#ffb060','#ff8c42','#ff8c42','#ff8c42','#ff8c42'],
-  // row 4 (bottom)
-  [null,null,'#e06a20','#e06a20','#e06a20','#ff8c42','#ff8c42','#ff8c42','#ff8c42','#ff8c42'],
-  // row 5 (tail/base)
-  [null,null,null,'#e06a20','#e06a20','#e06a20','#e06a20','#e06a20','#e06a20','#e06a20'],
-]);
-
-// Tetra: 6w × 4h, smaller
-const tetraSprite: PixelSprite = createPixelSprite([
-  // row 0
-  [null,null,null,null,'#4cc9f0','#4cc9f0'],
-  // row 1 (eye)
-  [null,null,'#4cc9f0','#4cc9f0','#4cc9f0','#1c1c1c'],
-  // row 2
-  [null,'#4cc9f0','#4cc9f0','#f72585','#4cc9f0','#4cc9f0'],
-  // row 3
-  [null,null,'#4cc9f0','#4cc9f0','#4cc9f0','#4cc9f0'],
-]);
-
-// Betta: 8w × 7h, larger with flowing fins
-const bettaSprite: PixelSprite = createPixelSprite([
-  // row 0 (top fin)
-  [null,null,null,null,null,null,'#d8a1f0',null],
-  // row 1
-  [null,null,null,null,'#b565d8','#b565d8','#b565d8','#b565d8'],
-  // row 2 (eye)
-  [null,'#b565d8','#b565d8','#b565d8','#b565d8','#fff','#1c1c1c','#b565d8'],
-  // row 3
-  [null,null,'#b565d8','#d8a1f0','#d8a1f0','#b565d8','#b565d8','#b565d8'],
-  // row 4
-  [null,'#d8a1f0','#d8a1f0','#b565d8','#b565d8','#b565d8','#b565d8','#b565d8'],
-  // row 5 (bottom + tail)
-  [null,null,'#8e3fb0','#8e3fb0','#8e3fb0','#8e3fb0','#8e3fb0','#8e3fb0'],
-  // row 6 (tail)
-  [null,null,null,'#8e3fb0','#8e3fb0','#8e3fb0','#8e3fb0','#8e3fb0'],
-]);
-
-// --- Fish ---
-interface Fish {
-  x: number; y: number;
-  vx: number; vy: number;
-  facing: 1 | -1;
-  sprite: PixelSprite;
-  color: string;
-  size: number;
-  speed: number;
-  darting: boolean;
-  dartTimer: number;
-  wobble: number;
-  wobbleSpd: number;
-  targetX: number; targetY: number;
-}
-
-function makeFish(type: 'goldfish' | 'tetra' | 'betta'): Fish {
-  const prefers: 'top' | 'mid' = Math.random() > 0.5 ? 'top' : 'mid';
-  let minY = 60, maxY = 240;
-  if (prefers === 'mid') { minY = 200; maxY = 400; }
-  const yCenter = minY + Math.random() * (maxY - minY);
-  return {
-    x: 100 + Math.random() * (W - 200),
-    y: yCenter,
-    vx: (Math.random() > 0.5 ? 1 : -1) * (0.5 + Math.random() * 0.8),
-    vy: (Math.random() - 0.5) * 0.3,
-    facing: Math.random() > 0.5 ? 1 : -1,
-    sprite: type === 'goldfish' ? goldfishSprite : type === 'tetra' ? tetraSprite : bettaSprite,
-    color: type === 'goldfish' ? C.goldB : type === 'tetra' ? C.tetra : C.betta,
-    size: type === 'goldfish' ? 10 : type === 'tetra' ? 7 : 10,
-    speed: type === 'tetra' ? 1.2 : type === 'betta' ? 0.5 : 0.7,
-    darting: false,
-    dartTimer: Math.random() * 200 + 100,
-    wobble: Math.random() * Math.PI * 2,
-    wobbleSpd: 0.015 + Math.random() * 0.01,
-    targetX: 100 + Math.random() * (W - 200),
-    targetY: minY + Math.random() * (maxY - minY),
-  };
-}
-
-const fishList: Fish[] = [];
-for (let i = 0; i < 4; i++) fishList.push(makeFish('goldfish'));
-for (let i = 0; i < 5; i++) fishList.push(makeFish('tetra'));
-for (let i = 0; i < 2; i++) fishList.push(makeFish('betta'));
-
-// --- Background ---
-function drawBackground(time: number): void {
-  const bandH = H / 5;
-  const bands = [C.water1, C.water2, C.water3, C.water4, C.water5] as const;
-  for (let i = 0; i < bands.length; i++) {
-    rect(0, i * bandH, W, bandH, bands[i]!);
+  // === BACKGROUND ACCENT CLUSTERS (tall orange/red blooming plants) ===
+  for (let i = 0; i < 14; i++) {
+    const cx = 60 + rng() * (W - 120);
+    const ch = 130 + rng() * 160;
+    addPlant(cx, SAND_Y - ch, 'bg-cluster', [G.bgAccent, G.bgAccent2, G.bgAccent3, G.bgAccent2], 0.0002, 1.0);
   }
-  // Light rays
-  for (let i = 0; i < 6; i++) {
-    const x = 100 + i * 200 + Math.sin(time * 0.0003 + i) * 30;
-    rect(Math.floor(x), 0, 40, H - 60, C.ray);
-  }
-}
 
-function drawSurface(time: number): void {
+  // === BACKGROUND BLADES (tall thin grass) ===
+  for (let i = 0; i < 80; i++) {
+    const bx = rng() * W;
+    const bh = 160 + rng() * 100;
+    addPlant(bx, SAND_Y, 'bg-blade', [rng() > 0.5 ? G.bgPlant2 : G.bgPlant3, G.bgPlant1], 0.0004, 2.0);
+  }
+
+  // === DRIFTWOOD (branches) ===
+  for (let i = 0; i < 2; i++) {
+    const dx = 250 + i * 620 + rng() * 120;
+    addPlant(dx, SAND_Y - 5, 'driftwood', [G.wood, G.woodDark, G.woodLight], 0, 0);
+  }
+
+  // === MIDGROUND (brighter green, medium height) ===
+  for (let i = 0; i < 40; i++) {
+    const mx = rng() * W;
+    const mh = 80 + rng() * 100;
+    addPlant(mx, SAND_Y - mh, 'mid', [G.midPlant1, G.midPlant2, G.midPlant3, G.midPlant4], 0.0003, 2.0);
+  }
+
+  // === MIDGROUND CLUSTER (leafy bushes) ===
+  for (let i = 0; i < 25; i++) {
+    addPlant(rng() * W, SAND_Y - 40 - rng() * 80, 'mid-bush', [G.midPlant2, G.midPlant3, G.midPlant4, G.grass], 0.0003, 1.5);
+  }
+
+  // === MIDGROUND BLADES ===
+  for (let i = 0; i < 60; i++) {
+    addPlant(rng() * W, SAND_Y, 'mid-blade', [G.midPlant2, G.grass], 0.0003, 2.0);
+  }
+  // === MIDGROUND LEAFY (wider leafy plants for variety) ===
+  for (let i = 0; i < 30; i++) {
+    addPlant(rng() * W, SAND_Y - 20 - rng() * 40, 'mid-leaf', [G.midPlant2, G.midPlant3, G.grass, G.grassLight], 0.00025, 1.2);
+  }
+
+  // Sand path: wavy band through the bottom, carpet skips it
+  const inPath = (x: number) => Math.abs(x - (W * 0.55 + Math.sin(x * 0.004) * 250)) < 130;
+
+  // === FOREGROUND CARPET (short, dense, bright) ===
   for (let x = 0; x < W; x += 2) {
-    const wave = Math.sin(x * 0.003 + time * 0.002) * 4 + Math.sin(x * 0.005 + time * 0.001) * 3;
-    const h = 10 + Math.floor(wave);
-    if (h > 0) rect(x, 0, 2, h, C.surface);
+    if (inPath(x)) continue;
+    const h = 8 + rng() * 20;
+    addPlant(x, SAND_Y - h, 'fg-carpet', [rng() > 0.7 ? G.fgBright : G.fgPlant2, rng() > 0.5 ? G.fgHighlight : G.fgPlant3], 0.0002, 1.0);
+  }
+
+  // === FOREGROUND BLADES (tall foreground grass) ===
+  for (let i = 0; i < 50; i++) {
+    const bx = rng() * W;
+    if (inPath(bx)) continue;
+    addPlant(bx, SAND_Y - 10 - rng() * 20, 'fg-blade', [G.fgPlant1, G.fgPlant2, G.fgBright], 0.0002, 1.0);
   }
 }
 
-// --- Sand ---
-function drawSand(): void {
-  const sandY = H - 60;
-  rect(0, sandY, W, 60, C.sand);
-  // Top edge highlight
-  rect(0, sandY, W, 4, C.sandLight);
-  // Texture
-  let seed = 42;
+generatePlants();
+
+// ── Rocks ────────────────────────────────────────────────
+interface Rock { x: number; y: number; w: number; h: number; color: string; }
+const rocks: Rock[] = [];
+const rockRng = seeded(99, 77);
+for (let i = 0; i < 10; i++) {
+  rocks.push({
+    x: rockRng() * (W - 40),
+    y: SAND_Y - 8 - rockRng() * 30,
+    w: 16 + rockRng() * 40,
+    h: 10 + rockRng() * 25,
+    color: [G.rock, G.rockD, G.rockL][Math.floor(rockRng() * 3)]!, 
+  });
+}
+
+// ── Sand ─────────────────────────────────────────────────
+// Light path through center, darker edges
+function drawSand() {
+  // Base sand
+  ctx.fillStyle = G.sandD;
+  ctx.fillRect(0, SAND_Y, W, H - SAND_Y);
+  ctx.fillStyle = G.sand;
+  ctx.fillRect(0, SAND_Y, W, 18);
+  // Wavy light path
   for (let x = 0; x < W; x += 4) {
-    for (let y = sandY + 4; y < H; y += 4) {
-      seed = (seed * 9301 + 49297) % 233280;
-      if (seed > 140000) {
-        rect(x, y, 4, 4, seed > 180000 ? C.sandLight : C.sandDark);
+    if (Math.abs(x - (W * 0.55 + Math.sin(x * 0.004) * 250)) < 130) {
+      ctx.fillStyle = G.sandL;
+      ctx.fillRect(x, SAND_Y, 4, 24);
+    }
+  }
+  // Sand texture dots
+  const texRng = seeded(7, 11);
+  for (let x = 0; x < W; x += 3) {
+    for (let y = SAND_Y + 2; y < H; y += 3) {
+      if (texRng() > 0.7) {
+        ctx.fillStyle = texRng() > 0.5 ? G.sandL : G.sandD;
+        ctx.fillRect(x, y, 2, 2);
       }
     }
   }
 }
 
-// --- Rocks ---
-function drawRocks(): void {
-  const sandY = H - 60;
-  interface Rock { x: number; y: number; w: number; h: number; color: string; }
-  const rocks: Rock[] = [
-    { x: 120, y: sandY - 24, w: 48, h: 28, color: C.rock },
-    { x: 400, y: sandY - 18, w: 36, h: 22, color: C.rockDark },
-    { x: 750, y: sandY - 22, w: 40, h: 26, color: C.rock },
-    { x: 1050, y: sandY - 14, w: 32, h: 18, color: C.rockLight },
-    { x: 250, y: sandY - 12, w: 28, h: 16, color: C.rockDark },
-    { x: 950, y: sandY - 16, w: 34, h: 20, color: C.rock },
-  ];
+// ── Water background ─────────────────────────────────────
+function drawWaterBG(time: number) {
+  // Gradient water (darker at bottom)
+  const grad = ctx.createLinearGradient(0, 0, 0, SAND_Y);
+  grad.addColorStop(0, '#2a6a8a');
+  grad.addColorStop(0.4, G.water);
+  grad.addColorStop(1, G.waterDD);
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, W, SAND_Y);
+
+  // Light rays (subtle)
+  ctx.globalAlpha = 0.03;
+  for (let i = 0; i < 5; i++) {
+    const x = 150 + i * 220 + Math.sin(time * 0.0002 + i) * 40;
+    ctx.fillStyle = '#c0e8ff';
+    ctx.fillRect(Math.floor(x), 0, 30, SAND_Y);
+  }
+  ctx.globalAlpha = 1;
+}
+
+// ── Water surface waves ──────────────────────────────────
+function drawSurface(time: number) {
+  // Bright water surface area above the wave line
+  ctx.fillStyle = '#1a4a6a';
+  ctx.fillRect(0, 0, W, SURFACE_BASE + 5);
+
+  // Wave line — draw per-column 4px band
+  for (let x = 0; x < W; x++) {
+    const wave = Math.sin(x * 0.006 + time * 0.002) * 3
+      + Math.sin(x * 0.013 + time * 0.001) * 1.5
+      + Math.sin(x * 0.002 - time * 0.0005) * 2;
+    const wy = SURFACE_BASE + Math.floor(wave);
+    // Wave band
+    ctx.fillStyle = G.surf;
+    ctx.fillRect(x, wy, 1, 3);
+    // Foam highlight
+    if (Math.sin(x * 0.02 + time * 0.003) > 0.7) {
+      ctx.fillStyle = G.foam;
+      ctx.fillRect(x, wy, 1, 1);
+    }
+  }
+
+  // Surface gloss line
+  ctx.fillStyle = 'rgba(255,255,255,0.15)';
+  for (let x = 0; x < W; x += 4) {
+    const wave = Math.sin(x * 0.006 + time * 0.002) * 3 + Math.sin(x * 0.013 + time * 0.001) * 1.5;
+    ctx.fillRect(x, SURFACE_BASE + Math.floor(wave) - 1, 2, 1);
+  }
+}
+
+// ── Driftwood ────────────────────────────────────────────
+function drawDriftwood(time: number) {
+  for (const p of plants) {
+    if (p.type !== 'driftwood') continue;
+    const px = p.x;
+
+    // Main trunk (thick, slightly tapered, more visible)
+    ctx.fillStyle = G.woodDark;
+    for (let i = 0; i < 12; i++) {
+      const segY = SAND_Y - 12 - i * 16;
+      const w = 26 - Math.floor(i * 1.5);
+      ctx.fillRect(px - w / 2 + i, segY - 16, w, 16);
+    }
+    ctx.fillStyle = G.wood;
+    ctx.fillRect(px - 3, SAND_Y - 200, 6, 192);
+    ctx.fillStyle = G.woodLight;
+    ctx.fillRect(px - 1, SAND_Y - 195, 2, 180);
+
+    // Branch left (thick, forked)
+    ctx.fillStyle = G.woodDark;
+    ctx.fillRect(px - 60, SAND_Y - 165, 60, 12);
+    ctx.fillRect(px - 90, SAND_Y - 180, 30, 10);
+    ctx.fillRect(px - 98, SAND_Y - 200, 10, 20);
+    ctx.fillRect(px - 75, SAND_Y - 145, 22, 10);
+    ctx.fillStyle = G.wood;
+    ctx.fillRect(px - 57, SAND_Y - 162, 50, 6);
+    ctx.fillRect(px - 87, SAND_Y - 177, 24, 5);
+
+    // Branch right (thick, forked)
+    ctx.fillStyle = G.woodDark;
+    ctx.fillRect(px + 10, SAND_Y - 130, 65, 11);
+    ctx.fillRect(px + 60, SAND_Y - 155, 32, 10);
+    ctx.fillRect(px + 82, SAND_Y - 175, 8, 20);
+    ctx.fillStyle = G.wood;
+    ctx.fillRect(px + 12, SAND_Y - 127, 55, 5);
+    ctx.fillRect(px + 62, SAND_Y - 152, 26, 5);
+  }
+}
+
+// ── Draw a plant ─────────────────────────────────────────
+function drawPlant(p: Plant, time: number) {
+  const sway = Math.sin(time * p.swayBase + p.seed * 0.01) * p.swayAmp;
+  const px = p.x + sway;
+
+  const col = (i: number) => p.colors[(i % p.colors.length)]!;
+
+  switch (p.type) {
+    case 'bg-wall': {
+      const h = 200 + p.seed % 100;
+      const w = 6;
+      for (let y = p.y; y < SAND_Y; y += 4) {
+        const spread = ((y - p.y) / h) * 8;
+        ctx.fillStyle = col(Math.floor((y - p.y) / h * p.colors.length));
+        ctx.fillRect(px - spread, y, w + spread * 2, 4);
+      }
+      for (let i = 0; i < 5; i++) {
+        const ly = p.y + (i * h / 5) + 10;
+        const lx = px + (i % 2 === 0 ? -10 : 2);
+        ctx.fillStyle = col(i);
+        ctx.fillRect(lx, ly, 12, 6);
+      }
+      break;
+    }
+    case 'bg-cluster': {
+      // Tall stem with red/orange bloom at the top
+      const topY = p.y;
+      const stemH = SAND_Y - topY;
+      ctx.fillStyle = G.bgPlant1;
+      ctx.fillRect(px, topY, 3, stemH);
+      ctx.fillStyle = G.bgPlant2;
+      ctx.fillRect(px + 1, topY + 10, 1, stemH - 10);
+      const r = 14 + p.seed % 10;
+      for (let i = 0; i < 9; i++) {
+        const ox = (i % 4 - 1.5) * r * 0.55;
+        const oy = -(i / 4 | 0) * r * 0.6 - r * 0.3;
+        ctx.fillStyle = col(i);
+        ctx.beginPath();
+        ctx.arc(px + 1 + ox, topY + oy, r * 0.85, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      break;
+    }
+    case 'bg-blade': {
+      const h = 180 + p.seed % 50;
+      ctx.fillStyle = col(0);
+      ctx.fillRect(px, p.y, 4, h);
+      ctx.fillStyle = col(1);
+      ctx.fillRect(px + 1, p.y, 2, h - 10);
+      for (let i = 0; i < 8; i++) {
+        const ly = p.y + i * 20 + 10;
+        const lx = px + (i % 2 === 0 ? -8 : 4);
+        ctx.fillStyle = col(i);
+        ctx.fillRect(lx, ly, 8, 3);
+      }
+      break;
+    }
+    case 'mid': {
+      const h = 80 + p.seed % 80;
+      ctx.fillStyle = col(0);
+      ctx.fillRect(px, p.y, 6, h);
+      ctx.fillStyle = col(1);
+      ctx.fillRect(px + 1, p.y, 4, h - 8);
+      for (let i = 0; i < 6; i++) {
+        const ly = p.y + i * 12 + 5;
+        const side = i % 2 === 0 ? -1 : 1;
+        ctx.fillStyle = col(i);
+        ctx.fillRect(px + side * 6, ly, 10, 3);
+      }
+      break;
+    }
+    case 'mid-bush': {
+      const r = 12 + p.seed % 16;
+      // Bushy shape with overlapping blobs of varying sizes
+      for (let i = 0; i < 7; i++) {
+        const bx = (i % 3 - 1) * (r * 0.7);
+        const by = ((i / 3 | 0) - 0.5) * r * 0.8;
+        const br = r * (0.5 + (i % 3) * 0.2);
+        ctx.fillStyle = col(i % 4);
+        ctx.beginPath();
+        ctx.arc(px + bx, p.y + by, br, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      break;
+    }
+    case 'mid-blade': {
+      const h = 60 + p.seed % 70;
+      ctx.fillStyle = col(0);
+      ctx.fillRect(px, p.y, 3, h);
+      ctx.fillStyle = col(1);
+      ctx.fillRect(px + 1, p.y + 5, 1, h - 10);
+      for (let i = 0; i < 4; i++) {
+        const ly = p.y + i * 14;
+        const side = i % 2 === 0 ? -6 : 4;
+        ctx.fillStyle = col(i);
+        ctx.fillRect(px + side, ly, 6, 2);
+      }
+      break;
+    }
+    case 'mid-leaf': {
+      const h = 50 + p.seed % 60;
+      ctx.fillStyle = col(0);
+      ctx.fillRect(px, p.y, 4, h);
+      // Wider leaves every other level
+      for (let i = 0; i < 5; i++) {
+        const ly = p.y + i * 14 + 8;
+        const side = i % 2 === 0 ? -1 : 1;
+        ctx.fillStyle = col(1 + (i % 3));
+        ctx.fillRect(px + side * 4, ly, 8 * side, 5);
+        ctx.fillRect(px + side * 8, ly + 1, 6 * side, 3);
+      }
+      break;
+    }
+    case 'fg-carpet': {
+      const h = 8 + (p.seed % 12);
+      ctx.fillStyle = col(0);
+      ctx.fillRect(px, p.y + 20, 2, h);
+      ctx.fillStyle = col(1);
+      ctx.fillRect(px, p.y + 20, 1, h);
+      break;
+    }
+    case 'fg-blade': {
+      const h = 20 + p.seed % 30;
+      ctx.fillStyle = col(0);
+      ctx.fillRect(px, p.y, 3, h);
+      ctx.fillStyle = col(1);
+      ctx.fillRect(px + 1, p.y, 1, h - 5);
+      break;
+    }
+  }
+}
+
+// ── Rocks drawing ────────────────────────────────────────
+function drawRocks() {
   for (const r of rocks) {
-    rect(r.x, r.y, r.w, r.h, r.color);
-    rect(r.x + 4, r.y + 3, r.w - 8, 4, C.rockLight);
-    rect(r.x, r.y + r.h - 3, r.w, 3, C.rockDark);
+    ctx.fillStyle = r.color;
+    ctx.fillRect(r.x, r.y, r.w, r.h);
+    ctx.fillStyle = G.rockL;
+    ctx.fillRect(r.x + 3, r.y + 2, r.w - 6, 3);
+    ctx.fillStyle = G.rockD;
+    ctx.fillRect(r.x, r.y + r.h - 3, r.w, 3);
   }
 }
 
-// --- Seaweed ---
-function drawSeaweed(time: number): void {
-  const sandY = H - 60;
-  type Kelp = { x: number; h: number; col: string };
-  const kelp: Kelp[] = [
-    { x: 180, h: 120, col: C.kelp1 },
-    { x: 350, h: 100, col: C.kelp2 },
-    { x: 580, h: 130, col: C.kelp1 },
-    { x: 800, h: 110, col: C.kelp3 },
-    { x: 1000, h: 95, col: C.kelp2 },
-    { x: 1150, h: 115, col: C.kelp1 },
-  ];
-  for (const k of kelp) {
-    const segs = Math.floor(k.h / 4);
-    for (let seg = 0; seg < segs; seg++) {
-      const y = sandY - seg * 4;
-      const sway = Math.sin(time * 0.001 + seg * 0.5 + k.x * 0.001) * (seg * 1.2);
-      const cx = Math.floor(k.x + sway);
-      const col = seg % 3 === 2 ? C.kelp3 : k.col;
-      rect(cx, y, 8, 4, col);
-      rect(cx + 8, y + 2, 6, 3, k.col);
-      if (seg > segs - 8 && seg % 2 === 0) {
-        rect(cx + 14, y, 6, 4, k.col);
-      }
-    }
-  }
-}
-
-// --- Bubbles ---
-interface Bubble {
-  x: number; y: number; speed: number; size: number;
-  wobble: number; wobbleSpd: number;
-}
+// ── Bubbles ──────────────────────────────────────────────
+interface Bubble { x: number; y: number; speed: number; size: number; phase: number; }
 const bubbles: Bubble[] = [];
-
-function spawnBubbles(): void {
-  if (Math.random() < 0.05) {
+function spawnBubble() {
+  if (Math.random() < 0.04) {
     bubbles.push({
-      x: 600 + Math.random() * 300,
-      y: H - 70,
-      speed: 0.3 + Math.random() * 0.4,
+      x: 300 + Math.random() * 700,
+      y: SAND_Y - Math.random() * 30,
+      speed: 0.3 + Math.random() * 0.5,
       size: Math.random() > 0.6 ? 3 : 2,
-      wobble: Math.random() * Math.PI * 2,
-      wobbleSpd: 0.02 + Math.random() * 0.02,
+      phase: Math.random() * Math.PI * 2,
     });
   }
 }
-
-function updateBubbles(): void {
-  const arr = bubbles;
-  for (let i = arr.length - 1; i >= 0; i--) {
-    const b = arr[i]!;
+function drawBubbles(time: number) {
+  for (const b of bubbles) {
     b.y -= b.speed;
-    b.wobble += b.wobbleSpd;
-    b.x += Math.sin(b.wobble) * 0.4;
-    if (b.y < 10 || b.y < 0) arr.splice(i, 1);
+    b.x += Math.sin(time * 0.001 + b.phase) * 0.3;
+    if (b.y < 10) b.y = SAND_Y;
+    ctx.fillStyle = G.bubble;
+    ctx.fillRect(Math.floor(b.x), Math.floor(b.y), b.size, b.size);
+    if (b.size >= 3) ctx.fillRect(b.x + 1, b.y + 1, 1, 1);
   }
 }
 
-function drawBubbles(): void {
-  const arr = bubbles;
-  for (let i = 0; i < arr.length; i++) {
-    const b = arr[i]!;
-    rect(Math.floor(b.x), Math.floor(b.y), b.size, b.size, C.bubble);
-    if (b.size >= 3) rect(Math.floor(b.x) + 1, Math.floor(b.y) + 1, 1, 1, C.bubbleL);
-  }
-}
-
-// --- Shells ---
-function drawShells(): void {
-  const sandY = H - 60;
-  interface Shell { x: number; y: number; }
-  const shells: Shell[] = [
-    { x: 300, y: sandY - 4 },
-    { x: 700, y: sandY - 5 },
-    { x: 1050, y: sandY - 4 },
-  ];
-  for (const s of shells) {
-    rect(s.x, s.y, 6, 4, C.sandLight);
-    rect(s.x + 2, s.y + 4, 3, 2, C.sandDark);
-  }
-}
-
-// --- Food ---
-interface Food {
-  x: number; y: number; vx: number; vy: number; alive: boolean;
-}
+// ── Food ─────────────────────────────────────────────────
+interface Food { x: number; y: number; vy: number; alive: boolean; }
 const foods: Food[] = [];
-
 canvas.addEventListener('click', (e: MouseEvent) => {
-  // Convert screen coords to canvas coords
+  if (!canvas) return;
   const rect = canvas.getBoundingClientRect();
-  const scaleX = W / rect.width;
-  const scaleY = H / rect.height;
-  const cx = (e.clientX - rect.left) * scaleX;
-  const cy = (e.clientY - rect.top) * scaleY;
+  const cx = (e.clientX - rect.left) * (W / rect.width);
   for (let i = 0; i < 4; i++) {
     foods.push({
-      x: cx + (Math.random() - 0.5) * 20,
+      x: cx + (Math.random() - 0.5) * 30,
       y: 5,
-      vx: (Math.random() - 0.5) * 0.3,
-      vy: 0.3 + Math.random() * 0.3,
+      vy: 0.2 + Math.random() * 0.2,
       alive: true,
     });
   }
 });
-
-function updateFood(): void {
-  const arr = foods;
-  for (let i = 0; i < arr.length; i++) {
-    const f = arr[i]!;
+function updateFood(time: number) {
+  for (const f of foods) {
     f.y += f.vy;
-    f.x += f.vx + Math.sin(f.y * 0.005) * 0.15;
-    for (const fish of fishList) {
+    f.x += Math.sin(f.y * 0.01 + time * 0.001) * 0.1;
+    for (const fish of fishes) {
       const dx = f.x - fish.x, dy = f.y - fish.y;
-      const dist = Math.sqrt(dx * dx + dy * dy);
-      if (dist < 80) {
-        fish.vx += (dx / dist) * 0.02;
-        fish.vy += (dy / dist) * 0.02;
-        if (dist < 10) f.alive = false;
+      const d = Math.sqrt(dx * dx + dy * dy);
+      if (d < 80) {
+        fish.vx += (dx / d) * 0.025;
+        fish.vy += (dy / d) * 0.025;
+        if (d < 12) f.alive = false;
       }
     }
-    if (f.y > H - 60 || !f.alive) f.alive = false;
+    if (f.y > SAND_Y || !f.alive) f.alive = false;
   }
-  for (let i = arr.length - 1; i >= 0; i--) {
-    if (!arr[i]!.alive) arr.splice(i, 1);
+  for (let i = foods.length - 1; i >= 0; i--) if (!foods[i]!.alive) foods.splice(i, 1);
+}
+function drawFood() {
+  for (const f of foods) {
+    ctx.fillStyle = G.food;
+    ctx.fillRect(Math.floor(f.x), Math.floor(f.y), 3, 2);
   }
 }
 
-function drawFood(): void {
-  const arr = foods;
-  for (let i = 0; i < arr.length; i++) {
-    const f = arr[i]!;
-    rect(Math.floor(f.x), Math.floor(f.y), 3, 2, C.food);
-  }
+// ── Fish sprites (Qwen-Image PNGs) ───────────────────────
+type FishType = 'goldfish' | 'tetra' | 'betta';
+interface FishImg { src: string; w: number; h: number; displayW: number; }
+const fishImages: Record<FishType, FishImg> = {
+  goldfish: { src: './sprites/goldfish.png', w: 48, h: 20, displayW: 96 },
+  tetra:    { src: './sprites/neon-tetra.png', w: 44, h: 12, displayW: 88 },
+  betta:    { src: './sprites/betta.png', w: 42, h: 40, displayW: 84 },
+};
+
+// Preload images
+const fishImgCache: Record<FishType, HTMLImageElement | null> = { goldfish: null, tetra: null, betta: null };
+for (const [type, fi] of Object.entries(fishImages)) {
+  const img = new Image();
+  img.crossOrigin = 'anonymous';
+  img.src = fi.src;
+  img.onload = () => { fishImgCache[type as FishType] = img; };
 }
 
-// --- Fish update ---
-function updateFish(time: number): void {
-  for (const fish of fishList) {
+// Also try the sprite names that might be used
+const bettaImg = new Image(); bettaImg.crossOrigin = 'anonymous'; bettaImg.src = './sprites/betta.png';
+const goldImg = new Image(); goldImg.crossOrigin = 'anonymous'; goldImg.src = './sprites/goldfish.png';
+const tetraImg = new Image(); tetraImg.crossOrigin = 'anonymous'; tetraImg.src = './sprites/neon-tetra.png';
+
+interface Fish {
+  x: number; y: number; vx: number; vy: number;
+  type: FishType; facing: 1 | -1; speed: number;
+  wobble: number; wobbleSpd: number;
+  targetX: number; targetY: number;
+  tailPhase: number; tailSpd: number;
+  darting: boolean; dartTimer: number;
+}
+
+function makeFish(type: FishType): Fish {
+  const hz = type === 'goldfish' ? [80, 250] as const : type === 'betta' ? [50, 300] as const : [100, 450] as const;
+  const minY = hz[0];
+  const maxY = hz[1];
+  return {
+    x: 100 + Math.random() * (W - 200),
+    y: minY + Math.random() * (maxY - minY),
+    vx: (Math.random() > 0.5 ? 1 : -1) * (0.3 + Math.random() * 0.6),
+    vy: (Math.random() - 0.5) * 0.2,
+    type,
+    facing: Math.random() > 0.5 ? 1 : -1,
+    speed: type === 'betta' ? 0.4 : type === 'tetra' ? 1.0 : 0.6,
+    wobble: Math.random() * Math.PI * 2,
+    wobbleSpd: 0.012 + Math.random() * 0.008,
+    targetX: 100 + Math.random() * (W - 200),
+    targetY: minY + Math.random() * (maxY - minY),
+    tailPhase: Math.random() * Math.PI * 2,
+    tailSpd: 0.05 + Math.random() * 0.03,
+    darting: false,
+    dartTimer: Math.random() * 200 + 100,
+  };
+}
+
+// Draw a fish sprite with tail animation
+function drawFish(fish: Fish, time: number) {
+  const img = fishImgCache[fish.type];
+  if (!img || !img.complete) return;
+
+  const fi = fishImages[fish.type];
+  const iw = img.naturalWidth, ih = img.naturalHeight;
+  const sw = iw * 2; // integer 2x pixel scale
+  const sh = ih * 2;
+  const dx = Math.floor(fish.x - sw / 2);
+  const dy = Math.floor(fish.y - sh / 2);
+
+  // Tail region: left 25% of image (fish faces right)
+  const tailW = Math.max(4, Math.floor(iw * 0.25));
+  const tailDy = Math.floor(Math.sin(fish.tailPhase) * 1.5) * 2; // stepped 2px
+
+  ctx.save();
+  if (fish.facing === -1) {
+    ctx.translate(dx + sw, dy);
+    ctx.scale(-1, 1);
+  } else {
+    ctx.translate(dx, dy);
+  }
+
+  // Draw tail first (bottom layer), then body with overlap for seamless join
+  const tScale = sw / iw;
+  const bodyX = Math.floor(tailW * 0.7);
+  ctx.drawImage(img, 0, 0, tailW, ih, 0, tailDy, Math.floor(tailW * tScale), sh);
+  ctx.drawImage(img, bodyX, 0, iw - bodyX, ih, Math.floor(bodyX * tScale), 0, sw - Math.floor(bodyX * tScale), sh);
+
+  ctx.restore();
+}
+
+// ── Fish list ────────────────────────────────────────────
+const fishes: Fish[] = [];
+for (let i = 0; i < 5; i++) fishes.push(makeFish('goldfish'));
+for (let i = 0; i < 8; i++) fishes.push(makeFish('tetra'));
+for (let i = 0; i < 3; i++) fishes.push(makeFish('betta'));
+
+// ── Fish AI ──────────────────────────────────────────────
+function updateFish(time: number) {
+  for (const fish of fishes) {
     fish.wobble += fish.wobbleSpd;
+    fish.tailPhase += fish.tailSpd;
     fish.dartTimer--;
+
     if (fish.dartTimer <= 0) {
       fish.darting = !fish.darting;
-      fish.dartTimer = fish.darting ? 15 + Math.random() * 20 : 120 + Math.random() * 180;
+      fish.dartTimer = fish.darting ? 15 + Math.random() * 20 : 100 + Math.random() * 150;
     }
 
-    // Steering toward target
+    // Steer to target
     const tdx = fish.targetX - fish.x;
     const tdy = fish.targetY - fish.y;
     const tdist = Math.sqrt(tdx * tdx + tdy * tdy);
-    if (tdist > 5) {
-      fish.vx += (tdx / tdist) * 0.015;
-      fish.vy += (tdy / tdist) * 0.015;
+    if (tdist > 10) {
+      fish.vx += (tdx / tdist) * 0.012;
+      fish.vy += (tdy / tdist) * 0.012;
     }
-    // Pick new target occasionally
     if (Math.random() < 0.003) {
-      fish.targetX = 100 + Math.random() * (W - 200);
-      fish.targetY = 60 + Math.random() * 500;
+      fish.targetX = 80 + Math.random() * (W - 160);
+      fish.targetY = 40 + Math.random() * 500;
     }
-    // Dart burst
+
+    // Dart
     if (fish.darting) {
       fish.vx *= 1.02;
       fish.vy *= 1.01;
     }
-    // Speed limits
+
+    // Speed cap
     const spd = Math.sqrt(fish.vx ** 2 + fish.vy ** 2);
     const maxSpd = fish.darting ? fish.speed * 2.0 : fish.speed;
     if (spd > maxSpd) {
       fish.vx = (fish.vx / spd) * maxSpd;
       fish.vy = (fish.vy / spd) * maxSpd;
     }
-    // School (tetra): attract to nearby fish
-    if (fish.sprite === tetraSprite) {
-      for (const other of fishList) {
-        if (other !== fish && other.sprite === tetraSprite) {
-          const dx = other.x - fish.x, dy = other.y - fish.y;
-          const d = Math.sqrt(dx * dx + dy * dy);
-          if (d < 120 && d > 20) {
-            fish.vx += (dx / d) * 0.01;
-            fish.vy += (dy / d) * 0.01;
-          }
+
+    // Tetra schooling
+    if (fish.type === 'tetra') {
+      for (const other of fishes) {
+        if (other === fish || other.type !== 'tetra') continue;
+        const dx = other.x - fish.x, dy = other.y - fish.y;
+        const d = Math.sqrt(dx * dx + dy * dy);
+        if (d < 130 && d > 25) {
+          fish.vx += (dx / d) * 0.01;
+          fish.vy += (dy / d) * 0.01;
         }
       }
     }
+
     // Bounds
-    if (fish.x < 30) { fish.facing = 1; fish.vx = Math.max(fish.vx, 0.1); }
-    if (fish.x > W - 30) { fish.facing = -1; fish.vx = Math.min(fish.vx, -0.1); }
-    if (fish.y < 40) fish.vy = Math.abs(fish.vy) * 0.5;
-    if (fish.y > H - 80) fish.vy = -Math.abs(fish.vy) * 0.5;
-    // Update position
+    if (fish.x < 20) { fish.facing = 1; fish.vx = Math.max(fish.vx, 0.1); }
+    if (fish.x > W - 20) { fish.facing = -1; fish.vx = Math.min(fish.vx, -0.1); }
+    if (fish.y < 35) fish.vy = Math.abs(fish.vy) * 0.5;
+    if (fish.y > SAND_Y - 10) fish.vy = -Math.abs(fish.vy) * 0.5;
+
     fish.x += fish.vx;
-    fish.y += fish.vy + Math.sin(fish.wobble) * 0.15;
-    // Face velocity direction
-    if (Math.abs(fish.vx) > 0.15) {
+    fish.y += fish.vy + Math.sin(fish.wobble) * 0.12;
+
+    if (Math.abs(fish.vx) > 0.12) {
       fish.facing = fish.vx > 0 ? 1 : -1;
     }
   }
 }
 
-// --- Main loop ---
-function animate(time: number): void {
-  drawBackground(time);
-  drawSurface(time);
-  drawSeaweed(time);
-  drawRocks();
+// ── Main loop ────────────────────────────────────────────
+function animate(time: number) {
+  drawWaterBG(time);
   drawSand();
-  drawShells();
-  drawBubbles();
+  drawRocks();
+  drawSurface(time);
 
-  updateFish(time);
-  for (const fish of fishList) {
-    drawPixelSprite(fish.sprite, Math.floor(fish.x), Math.floor(fish.y), fish.size, fish.facing === -1);
+  // Plants in layers (background → foreground)
+  for (const p of plants) {
+    if (p.type.startsWith('bg-')) drawPlant(p, time);
+  }
+  drawDriftwood(time);
+  for (const p of plants) {
+    if (p.type === 'mid' || p.type === 'mid-bush' || p.type === 'mid-blade' || p.type === 'mid-leaf') drawPlant(p, time);
+  }
+  for (const p of plants) {
+    if (p.type.startsWith('fg-')) drawPlant(p, time);
   }
 
-  updateFood();
+  // Fish + food + bubbles on top
+  drawBubbles(time);
+  updateFish(time);
+  for (const fish of fishes) drawFish(fish, time);
+  updateFood(time);
   drawFood();
-
-  spawnBubbles();
-  updateBubbles();
+  spawnBubble();
 
   requestAnimationFrame(animate);
 }
