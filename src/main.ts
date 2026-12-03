@@ -489,58 +489,77 @@ const bettaImg = new Image(); bettaImg.crossOrigin = 'anonymous'; bettaImg.src =
 const goldImg = new Image(); goldImg.crossOrigin = 'anonymous'; goldImg.src = './sprites/goldfish.png';
 const tetraImg = new Image(); tetraImg.crossOrigin = 'anonymous'; tetraImg.src = './sprites/neon-tetra.png';
 
-// ── Plant depth layers (Qwen-Image generated, chroma-keyed PNGs) ───────────────────────────────────
-const plantLayers: Record<'bg' | 'mid' | 'fg', { img: HTMLImageElement | null; loaded: boolean }> = {
-  bg:  { img: null, loaded: false },
-  mid: { img: null, loaded: false },
-  fg:  { img: null, loaded: false },
+// ── Individual swaying plant sprites (Qwen-Image generated, chroma-keyed PNGs) ─────────────────────
+// Each depth is ONE sprite (bg stem / mid bush / fg broad leaves). We place many instances of each
+// along the bottom; every instance sways INDEPENDENTLY with its own amplitude/speed/phase via a
+// smooth base-anchored shear transform (the plant's base stays put, the top leans with the current).
+const plantImgCache: Record<string, HTMLImageElement | null> = { 'bg': null, 'mid': null, 'fg': null };
+const plantImgSrcs: Record<string, string> = {
+  'bg':  './sprites/plant-bg.png',
+  'mid': './sprites/plant-mid.png',
+  'fg':  './sprites/plant-fg.png',
 };
-const plantSrcs: Record<'bg' | 'mid' | 'fg', string> = {
-  bg:  './sprites/bg-plants.png',
-  mid: './sprites/mid-plants.png',
-  fg:  './sprites/fg-plants.png',
-};
-const plantSway: Record<'bg' | 'mid' | 'fg', { amp: number; spd: number; phase: number }> = {
-  bg:  { amp: 4,   spd: 0.0003, phase: 0    },
-  mid: { amp: 8,  spd: 0.0005, phase: 1.5  },
-  fg:  { amp: 14, spd: 0.0007, phase: 3.0  },
-};
-for (const [key, info] of Object.entries(plantLayers) as Iterable<[string, typeof plantLayers['bg']]> ) {
+for (const [key, src] of Object.entries(plantImgSrcs)) {
   const img = new Image();
   img.crossOrigin = 'anonymous';
-  img.onload = () => { info.loaded = true; info.img = img; };
-  img.src = plantSrcs[key as 'bg' | 'mid' | 'fg'];
+  img.onload = () => { plantImgCache[key] = img; };
+  img.src = src;
 }
 
-// ── Draw a plant layer with base-anchored water sway ────────────────────────────────────────────────
-function drawPlantLayer(name: 'bg' | 'mid' | 'fg', time: number) {
-  const info = plantLayers[name];
-  if (!info.loaded || !info.img) return;
-  const sway = plantSway[name];
-  const img = info.img;
-  const imgW = img.naturalWidth;
-  const imgH = img.naturalHeight;
-  const baseY = H; // anchor at canvas bottom
+interface PlantInstance {
+  key: 'bg' | 'mid' | 'fg';
+  x: number;      // base x (canvas)
+  baseY: number;  // base y (canvas) — the fixed anchor the plant leans from
+  scale: number;  // multiplies natural sprite size
+  flip: boolean;  // horizontal mirror for variety
+  amp: number;    // top-of-plant horizontal sway in px
+  speed: number;  // angular frequency (time is ms)
+  phase: number;  // phase offset (rad) so plants don't sync
+}
 
-  // Strip-based shear: render as thin horizontal slices, each shifted
-  // horizontally proportional to its distance from the base (bottom).
-  // shear_at_y = amp * sin(time*spd + phase) * (1 - (drawY - baseY + imgH) / imgH)
-  // Simplified: offset = amp * sin(...) * (drawY_offset / imgH)
-  const stripH = 2;
-  const drawH = H; // render image across full canvas height
-  const drawStartY = baseY - drawH; // bottom of image at baseY
-  const numStrips = Math.ceil(drawH / stripH);
+// Layout: back (bg stems) → mid (bushes) → front (bold leaves). Front plants swing most.
+const plantInstances: PlantInstance[] = [
+  // ── Background: tall thin dark stems (sparse, subtle) ──
+  { key: 'bg', x: 70,   baseY: 666, scale: 0.40, flip: false, amp: 12, speed: 0.0011, phase: 0.3 },
+  { key: 'bg', x: 300,  baseY: 669, scale: 0.36, flip: true,  amp: 11, speed: 0.0012, phase: 1.7 },
+  { key: 'bg', x: 545,  baseY: 663, scale: 0.43, flip: false, amp: 12, speed: 0.0010, phase: 2.9 },
+  { key: 'bg', x: 810,  baseY: 668, scale: 0.38, flip: true,  amp: 13, speed: 0.0013, phase: 0.8 },
+  { key: 'bg', x: 1055, baseY: 665, scale: 0.41, flip: false, amp: 12, speed: 0.0011, phase: 2.2 },
+  { key: 'bg', x: 1235, baseY: 669, scale: 0.37, flip: true,  amp: 11, speed: 0.0012, phase: 3.4 },
+  // ── Midground: bushy green clumps (compact, behind fg) ──
+  { key: 'mid', x: 175,  baseY: 673, scale: 0.22, flip: false, amp: 10, speed: 0.0016, phase: 0.5 },
+  { key: 'mid', x: 470,  baseY: 671, scale: 0.20, flip: true,  amp: 11, speed: 0.0017, phase: 2.0 },
+  { key: 'mid', x: 760,  baseY: 673, scale: 0.24, flip: false, amp: 10, speed: 0.0015, phase: 1.1 },
+  { key: 'mid', x: 1010, baseY: 671, scale: 0.21, flip: true,  amp: 11, speed: 0.0018, phase: 3.0 },
+  { key: 'mid', x: 1215, baseY: 672, scale: 0.19, flip: false, amp: 10, speed: 0.0016, phase: 0.2 },
+  // ── Foreground: bold bright broad leaves (swing most) ──
+  { key: 'fg', x: 115,  baseY: 682, scale: 0.24, flip: false, amp: 16, speed: 0.0021, phase: 1.4 },
+  { key: 'fg', x: 415,  baseY: 684, scale: 0.22, flip: true,  amp: 17, speed: 0.0022, phase: 0.6 },
+  { key: 'fg', x: 700,  baseY: 683, scale: 0.26, flip: false, amp: 16, speed: 0.0020, phase: 2.6 },
+  { key: 'fg', x: 975,  baseY: 685, scale: 0.23, flip: true,  amp: 18, speed: 0.0023, phase: 3.7 },
+  { key: 'fg', x: 1185, baseY: 683, scale: 0.21, flip: false, amp: 16, speed: 0.0021, phase: 1.9 },
+];
 
-  for (let s = 0; s < numStrips; s++) {
-    const stripCanvasY = drawStartY + s * stripH;
-    // Map canvas Y to image row
-    const stripImgY = Math.min(Math.max(0, Math.floor(s * stripH * imgH / drawH)), imgH - 1);
-    const stripSrcH = Math.ceil(stripH * imgH / drawH);
-    // Shear amount proportional to distance from base
-    const distFromBase = Math.max(0, baseY - stripCanvasY); // 0 at base, up to H
-    const offset = sway.amp * Math.sin(time * sway.spd + sway.phase) * distFromBase / imgH;
-    ctx.drawImage(img, 0, stripImgY, imgW, stripSrcH, Math.floor(offset), stripCanvasY, imgW, stripSrcH);
-  }
+// Smooth base-anchored shear: base fixed at (x, baseY), top leans by `sway` px.
+function drawSwayingPlant(p: PlantInstance, time: number) {
+  const img = plantImgCache[p.key];
+  if (!img || !img.naturalWidth) return;
+  const sway = p.amp * Math.sin(time * p.speed + p.phase);
+  const iw = img.naturalWidth * p.scale;
+  const ih = img.naturalHeight * p.scale;
+  // Shear factor so the top (local y = -ih) shifts by `sway`: x' = x + k*y, k = -sway/ih.
+  const k = -sway / ih;
+  ctx.save();
+  ctx.translate(p.x, p.baseY);
+  if (p.flip) ctx.scale(-1, 1);
+  ctx.transform(1, 0, k, 1, 0, 0);
+  ctx.drawImage(img, -iw / 2, -ih, iw, ih);
+  ctx.restore();
+}
+
+// Draw all plants back-to-front (instances are already grouped bg → mid → fg).
+function drawAllPlants(time: number) {
+  for (const p of plantInstances) drawSwayingPlant(p, time);
 }
 
 // ── Scape background (fallback: Qwen-Image aquascape) ──────────────────────────────────────────────
@@ -693,35 +712,23 @@ function animate(time: number) {
   // Water background gradient
   drawWaterBG(time);
 
-  // Plant layers with water sway (bg → mid → fg, back to front)
-  drawPlantLayer('bg', time);
-  drawPlantLayer('mid', time);
-  drawPlantLayer('fg', time);
-
-  // Fallback procedural plants behind scape (only if scape not loaded)
-  if (!scapeLoaded.ok) {
-    for (const p of plants) {
-      if (p.type.startsWith('bg-')) drawPlant(p, time);
-    }
+  // ── Scape backdrop (static lush scene — sand/rocks/bottom plants baked in) ──
+  if (scapeLoaded.ok) {
+    ctx.drawImage(scapeImg, 0, 0, W, H);
+  } else {
+    // Fallback procedural scene if scape not loaded
+    drawSand();
+    drawRocks();
+    for (const p of plants) if (p.type.startsWith('bg-')) drawPlant(p, time);
     drawDriftwood(time);
     for (const p of plants) {
       if (p.type === 'mid' || p.type === 'mid-bush' || p.type === 'mid-blade' || p.type === 'mid-leaf') drawPlant(p, time);
     }
-    for (const p of plants) {
-      if (p.type.startsWith('fg-')) drawPlant(p, time);
-    }
+    for (const p of plants) if (p.type.startsWith('fg-')) drawPlant(p, time);
   }
 
-  // Scape background on top of plants (optional override)
-  if (scapeLoaded.ok) {
-    ctx.globalAlpha = 0.6; // blend scape over plants
-    ctx.drawImage(scapeImg, 0, 0, W, H);
-    ctx.globalAlpha = 1;
-  }
-
-  // Sandy bottom strip (always on top of plants)
-  drawSand();
-  drawRocks();
+  // ── Animated individual plants (the living layer — back to front) ──
+  drawAllPlants(time);
 
   // Surface waves on top
   drawSurface(time);
