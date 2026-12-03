@@ -489,6 +489,13 @@ const bettaImg = new Image(); bettaImg.crossOrigin = 'anonymous'; bettaImg.src =
 const goldImg = new Image(); goldImg.crossOrigin = 'anonymous'; goldImg.src = './sprites/goldfish.png';
 const tetraImg = new Image(); tetraImg.crossOrigin = 'anonymous'; tetraImg.src = './sprites/neon-tetra.png';
 
+// Scape background (Qwen-Image generated aquascape from reference photo)
+const scapeImg = new Image();
+scapeImg.crossOrigin = 'anonymous';
+scapeImg.src = './sprites/scape-bg.png';
+const scapeLoaded = { ok: false };
+scapeImg.onload = () => { scapeLoaded.ok = true; };
+
 interface Fish {
   x: number; y: number; vx: number; vy: number;
   type: FishType; facing: 1 | -1; speed: number;
@@ -629,22 +636,29 @@ function updateFish(time: number) {
 
 // ── Main loop ────────────────────────────────────────────
 function animate(time: number) {
-  drawWaterBG(time);
-  drawSand();
-  drawRocks();
-  drawSurface(time);
+  if (scapeLoaded.ok) {
+    // Qwen-Image generated aquascape as base (640×360 → 1280×720 at 2× pixel scale)
+    ctx.drawImage(scapeImg, 0, 0, W, H);
+  } else {
+    // Fallback: procedural scene
+    drawWaterBG(time);
+    drawSand();
+    drawRocks();
+    drawSurface(time);
+    for (const p of plants) {
+      if (p.type.startsWith('bg-')) drawPlant(p, time);
+    }
+    drawDriftwood(time);
+    for (const p of plants) {
+      if (p.type === 'mid' || p.type === 'mid-bush' || p.type === 'mid-blade' || p.type === 'mid-leaf') drawPlant(p, time);
+    }
+    for (const p of plants) {
+      if (p.type.startsWith('fg-')) drawPlant(p, time);
+    }
+  }
 
-  // Plants in layers (background → foreground)
-  for (const p of plants) {
-    if (p.type.startsWith('bg-')) drawPlant(p, time);
-  }
-  drawDriftwood(time);
-  for (const p of plants) {
-    if (p.type === 'mid' || p.type === 'mid-bush' || p.type === 'mid-blade' || p.type === 'mid-leaf') drawPlant(p, time);
-  }
-  for (const p of plants) {
-    if (p.type.startsWith('fg-')) drawPlant(p, time);
-  }
+  // Surface waves on top (both modes)
+  drawSurface(time);
 
   // Fish + food + bubbles on top
   drawBubbles(time);
