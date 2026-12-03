@@ -468,11 +468,13 @@ function drawFood() {
 
 // ── Fish sprites (Qwen-Image PNGs) ───────────────────────
 type FishType = 'goldfish' | 'tetra' | 'betta';
-interface FishImg { src: string; w: number; h: number; displayW: number; }
+interface FishImg { src: string; w: number; h: number; px: number; }
+// Per-species pixel scale so relative sizes match real fish:
+//   goldfish (96×40) > betta (63×60, big flowing fins) > neon tetra (44×12, slender & small).
 const fishImages: Record<FishType, FishImg> = {
-  goldfish: { src: './sprites/goldfish.png', w: 48, h: 20, displayW: 96 },
-  tetra:    { src: './sprites/neon-tetra.png', w: 44, h: 12, displayW: 88 },
-  betta:    { src: './sprites/betta.png', w: 42, h: 40, displayW: 84 },
+  goldfish: { src: './sprites/goldfish.png', w: 48, h: 20, px: 2.0 },
+  tetra:    { src: './sprites/neon-tetra.png', w: 44, h: 12, px: 1.0 },
+  betta:    { src: './sprites/betta.png', w: 42, h: 40, px: 1.5 },
 };
 
 // Preload images
@@ -519,25 +521,33 @@ interface PlantInstance {
 
 // Layout: back (bg stems) → mid (bushes) → front (bold leaves). Front plants swing most.
 const plantInstances: PlantInstance[] = [
-  // ── Background: tall thin dark stems (sparse, subtle) ──
-  { key: 'bg', x: 70,   baseY: 666, scale: 0.40, flip: false, amp: 12, speed: 0.0011, phase: 0.3 },
-  { key: 'bg', x: 300,  baseY: 669, scale: 0.36, flip: true,  amp: 11, speed: 0.0012, phase: 1.7 },
-  { key: 'bg', x: 545,  baseY: 663, scale: 0.43, flip: false, amp: 12, speed: 0.0010, phase: 2.9 },
-  { key: 'bg', x: 810,  baseY: 668, scale: 0.38, flip: true,  amp: 13, speed: 0.0013, phase: 0.8 },
-  { key: 'bg', x: 1055, baseY: 665, scale: 0.41, flip: false, amp: 12, speed: 0.0011, phase: 2.2 },
-  { key: 'bg', x: 1235, baseY: 669, scale: 0.37, flip: true,  amp: 11, speed: 0.0012, phase: 3.4 },
+  // ── Background: tall thin dark stems (dense, subtle) ──
+  { key: 'bg', x: 45,   baseY: 667, scale: 0.34, flip: false, amp: 11, speed: 0.0011, phase: 0.3 },
+  { key: 'bg', x: 135,  baseY: 669, scale: 0.42, flip: true,  amp: 12, speed: 0.0012, phase: 1.7 },
+  { key: 'bg', x: 225,  baseY: 664, scale: 0.37, flip: false, amp: 10, speed: 0.0010, phase: 2.9 },
+  { key: 'bg', x: 315,  baseY: 668, scale: 0.44, flip: true,  amp: 13, speed: 0.0013, phase: 0.8 },
+  { key: 'bg', x: 405,  baseY: 666, scale: 0.35, flip: false, amp: 11, speed: 0.0011, phase: 2.2 },
+  { key: 'bg', x: 495,  baseY: 669, scale: 0.40, flip: true,  amp: 12, speed: 0.0012, phase: 3.4 },
+  { key: 'bg', x: 585,  baseY: 663, scale: 0.38, flip: false, amp: 10, speed: 0.0010, phase: 4.1 },
+  { key: 'bg', x: 675,  baseY: 668, scale: 0.43, flip: true,  amp: 13, speed: 0.0013, phase: 0.6 },
+  { key: 'bg', x: 765,  baseY: 665, scale: 0.36, flip: false, amp: 11, speed: 0.0011, phase: 1.9 },
+  { key: 'bg', x: 855,  baseY: 669, scale: 0.41, flip: true,  amp: 12, speed: 0.0012, phase: 2.7 },
+  { key: 'bg', x: 945,  baseY: 664, scale: 0.34, flip: false, amp: 10, speed: 0.0010, phase: 3.9 },
+  { key: 'bg', x: 1035, baseY: 668, scale: 0.42, flip: true,  amp: 13, speed: 0.0013, phase: 1.2 },
+  { key: 'bg', x: 1125, baseY: 666, scale: 0.37, flip: false, amp: 11, speed: 0.0011, phase: 2.4 },
+  { key: 'bg', x: 1215, baseY: 669, scale: 0.40, flip: true,  amp: 12, speed: 0.0012, phase: 3.1 },
   // ── Midground: bushy green clumps (compact, behind fg) ──
   { key: 'mid', x: 175,  baseY: 673, scale: 0.22, flip: false, amp: 10, speed: 0.0016, phase: 0.5 },
   { key: 'mid', x: 470,  baseY: 671, scale: 0.20, flip: true,  amp: 11, speed: 0.0017, phase: 2.0 },
   { key: 'mid', x: 760,  baseY: 673, scale: 0.24, flip: false, amp: 10, speed: 0.0015, phase: 1.1 },
   { key: 'mid', x: 1010, baseY: 671, scale: 0.21, flip: true,  amp: 11, speed: 0.0018, phase: 3.0 },
   { key: 'mid', x: 1215, baseY: 672, scale: 0.19, flip: false, amp: 10, speed: 0.0016, phase: 0.2 },
-  // ── Foreground: bold bright broad leaves (swing most) ──
-  { key: 'fg', x: 115,  baseY: 682, scale: 0.24, flip: false, amp: 16, speed: 0.0021, phase: 1.4 },
-  { key: 'fg', x: 415,  baseY: 684, scale: 0.22, flip: true,  amp: 17, speed: 0.0022, phase: 0.6 },
-  { key: 'fg', x: 700,  baseY: 683, scale: 0.26, flip: false, amp: 16, speed: 0.0020, phase: 2.6 },
-  { key: 'fg', x: 975,  baseY: 685, scale: 0.23, flip: true,  amp: 18, speed: 0.0023, phase: 3.7 },
-  { key: 'fg', x: 1185, baseY: 683, scale: 0.21, flip: false, amp: 16, speed: 0.0021, phase: 1.9 },
+  // ── Foreground: bold bright broad leaves (quarter size, swing most) ──
+  { key: 'fg', x: 115,  baseY: 682, scale: 0.060, flip: false, amp: 4, speed: 0.0021, phase: 1.4 },
+  { key: 'fg', x: 415,  baseY: 684, scale: 0.055, flip: true,  amp: 4, speed: 0.0022, phase: 0.6 },
+  { key: 'fg', x: 700,  baseY: 683, scale: 0.065, flip: false, amp: 4, speed: 0.0020, phase: 2.6 },
+  { key: 'fg', x: 975,  baseY: 685, scale: 0.058, flip: true,  amp: 4, speed: 0.0023, phase: 3.7 },
+  { key: 'fg', x: 1185, baseY: 683, scale: 0.053, flip: false, amp: 4, speed: 0.0021, phase: 1.9 },
 ];
 
 // Smooth base-anchored shear: base fixed at (x, baseY), top leans by `sway` px.
@@ -608,8 +618,8 @@ function drawFish(fish: Fish, time: number) {
 
   const fi = fishImages[fish.type];
   const iw = img.naturalWidth, ih = img.naturalHeight;
-  const sw = iw * 2; // integer 2x pixel scale
-  const sh = ih * 2;
+  const sw = Math.round(iw * fi.px); // per-species pixel scale
+  const sh = Math.round(ih * fi.px);
   const dx = Math.floor(fish.x - sw / 2);
   const dy = Math.floor(fish.y - sh / 2);
 
@@ -637,7 +647,7 @@ function drawFish(fish: Fish, time: number) {
 // ── Fish list ────────────────────────────────────────────
 const fishes: Fish[] = [];
 for (let i = 0; i < 5; i++) fishes.push(makeFish('goldfish'));
-for (let i = 0; i < 8; i++) fishes.push(makeFish('tetra'));
+for (let i = 0; i < 12; i++) fishes.push(makeFish('tetra'));
 for (let i = 0; i < 3; i++) fishes.push(makeFish('betta'));
 
 // ── Fish AI ──────────────────────────────────────────────
